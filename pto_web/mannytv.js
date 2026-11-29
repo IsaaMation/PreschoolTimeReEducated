@@ -13,6 +13,13 @@
  *    over the buttons and the video: the same picture (the 72 x 66 bitmap that the movie embeds as its "CURSOR", read from the movie's own file when it comes by: readArrow), with its
  *    corner at the mouse, which is where the movie puts it.  The browser's own arrow is hidden there.  When the mouse leaves, the movie's mouse is put where the real one is, and the
  *    page's arrow goes a moment later, so that there is never a gap.  (If the picture cannot be read, the browser's own arrow shows, a hand over the buttons.)
+ *  - A browser that draws in software (graphics acceleration is off in its settings, or there is no usable graphics card) can leave black patches in the movie's picture: the picture of a
+ *    movie that Ruffle draws with WebGL is upside down for the browser's compositor, and where an opaque thing of the page lies over it (a button, the video) the compositor leaves out
+ *    the mirror image of that thing, about the middle of the picture, and draws black there.  (The Sing-Along TV's buttons showed up as black squares one row of buttons lower.)  The layer
+ *    of this module is clipped with rounded corners, which makes the browser draw it on its own, apart from the movie's picture (no patches then), and the buttons' pictures are not
+ *    "opaque" for the browser; and, where the browser draws in software, a cover in the TV's own colour lies under the buttons over the TV's glass (the plain part of its screen), as high above the middle
+ *    as it is deep below it, which covers any patch that is left, except for the last few pixels of the patches under the buttons of the bottom row, where the TV's rim begins (see wantGlass and GLASS;
+ *    ?tvglass=on|off decides it by hand).
  * Nothing here happens in a game without Manny, or with ?nomannyfix: the TV's movie is the one thing that asks for the addresses. */
 (function (G) {
   'use strict';
@@ -28,10 +35,15 @@
   const VIDEO = { x: 110, y: 110, w: 480, h: 360 };
   const PREV = { x: 135, y: 265, w: 52, h: 52 }, NEXT = { x: 510, y: 265, w: 52, h: 52 }, POS = { x: 332, y: 276, w: 34, h: 30 };      // (pages: the free places of the middle row)
   const PER_PAGE = SLOTS.length;
-  P.geometry = { STAGE, SLOT, SLOTS, VIDEO, PREV, NEXT, POS };
+  /* The TV's glass: the part of the screen in the TV's picture that is all of one colour, rgb(67,77,52), and keeps clear of the TV's rim: x 121 .. 577 and y 121 .. 479 of the 800 x 600 (the colour reaches
+   * from 109 to 481 in the middle, but its lower edge rises to 479.7 at the ends, where the screen's corners are, and the rim has a dark edge: a cover that went on to 482, where the buttons' mirror images end,
+   * would paint over it), as high above the middle of the picture as it is deep below it (121 + 479 = 600), so that its own mirror image is itself.  The buttons lie in it. */
+  const GLASS = { x: 121, y: 121, w: 456, h: 358 };
+  P.geometry = { STAGE, SLOT, SLOTS, VIDEO, PREV, NEXT, POS, GLASS };
 
-  let cfg = { layer: null, cvs: null, host: () => null, note: () => { }, muted: () => false, notice: () => { } };
-  let wired = false, root = null, slots = [], prevB = null, nextB = null, posEl = null, noteEl = null;
+  let cfg = { layer: null, cvs: null, host: () => null, note: () => { }, muted: () => false, notice: () => { }, glass: '' };
+  let wired = false, root = null, slots = [], prevB = null, nextB = null, posEl = null, noteEl = null, glass = null;
+  let glassWanted = null, gfx = null;                  // glassWanted: the answer of wantGlass (asked once); gfx: what the browser says about its graphics { gl, name }
   let page = 0, pages = 1, vid = null, queued = 0, noSoundTimer = 0;
   const hot = new Set();                               // the things of this module that the mouse is over
   let parked = false, lastPt = null;                   // parked: the movie's mouse is outside its stage; lastPt: where the real mouse was last seen on one of our things
@@ -178,7 +190,7 @@
    * movie's mouse is put back where it is; the page changes under it: settle); (2) the page's arrow follows it; (3) what is "under the mouse" is made right when
    * it is not: a thing that is still taken for it when it is not (it was taken away, or the mouse left the window, and nobody said so) is let go, and one that the mouse is over without
    * anyone having noticed is taken.  The enter and leave events come first, so normally there is nothing to do. */
-  const OURS = '.mtvSlot, .mtvPage, .mtvVideo';
+  const OURS = '.mtvSlot, .mtvPage, .mtvVideo, .mtvGlass';
   let tracking = false;
   function track(ev) {
     if (!ev.isTrusted || ev.pointerType === 'touch') return;                    // (not the pointer moves that moveFlash makes up for the movie: they come by here too)
@@ -198,6 +210,37 @@
     else if (hot.size) { hot.clear(); leaving(); }
   }
 
+  /* ------------------------------------------------------------------------------------------ the glass */
+  /** what the browser says about the graphics it draws WebGL with (the name of the graphics card, or of the software that stands in for it): { gl: false } where there is no WebGL at all, { gl: true, name } */
+  function graphics() {
+    if (gfx) return gfx;
+    gfx = { gl: null, name: '' };
+    try {
+      const c = doc.createElement('canvas'), g = c.getContext('webgl2') || c.getContext('webgl') || c.getContext('experimental-webgl');
+      if (!g) gfx.gl = false;
+      else {
+        gfx.gl = true;
+        const x = g.getExtension('WEBGL_debug_renderer_info');
+        gfx.name = String((x ? g.getParameter(x.UNMASKED_RENDERER_WEBGL) : g.getParameter(g.RENDERER)) || '').slice(0, 200);
+        try { const l = g.getExtension('WEBGL_lose_context'); if (l) l.loseContext(); } catch (e) { /* ignore */ }
+      }
+    } catch (e) { gfx.gl = null; }
+    return gfx;
+  }
+  const SOFTWARE = /swiftshader|llvmpipe|softpipe|lavapipe|software|basic render|mesa offscreen|\bwarp\b|virgl/i;             // (the names of the software that draws when there is no graphics card, or the browser may not use it)
+  const A_CARD = /nvidia|geforce|quadro|radeon|\bamd\b|\bati\b|intel|apple|adreno|\bmali|qualcomm|powervr|snapdragon|videocore|tegra/i;
+  /** does this TV get its glass (the cover under the buttons)?  Where the browser draws in software it does (the name of the graphics says so); with a graphics card that is named, it does not; where the name
+   * is not known, it does (the glass is the TV's own colour: it cannot be seen where there is nothing to cover); without WebGL it does not (Ruffle draws with a canvas then, which the browser's compositor
+   * does not turn upside down).  ?tvglass=on / off says it by hand. */
+  function wantGlass() {
+    if (glassWanted !== null) return glassWanted;
+    const o = String(cfg.glass || '').toLowerCase(), g = graphics();
+    glassWanted = o === 'on' ? true : o === 'off' ? false : g.gl === false ? false : SOFTWARE.test(g.name) ? true : !A_CARD.test(g.name);
+    note('[videos] Manny\'s TV: the browser\'s graphics are ' + (g.gl === false ? 'not WebGL' : '"' + (g.name || 'unknown') + '"') + (SOFTWARE.test(g.name) ? ' (drawn in software)' : '') +
+      (o === 'on' || o === 'off' ? '; ?tvglass=' + o : '') + ': the glass cover under the buttons is ' + (glassWanted ? 'on' : 'off'));
+    return glassWanted;
+  }
+
   /* ------------------------------------------------------------------------------------------ the buttons */
   function layout() {
     if (!root || !cfg.layer || !cfg.cvs) return;
@@ -213,6 +256,11 @@
   function drawSlot(s) { if (s.it) V.drawSlot(s.cv, s.it, s.lit); }
   function build() {
     root = el('div', 'mtv'); root.setAttribute('role', 'group'); root.setAttribute('aria-label', 'Your videos');
+    if (wantGlass()) {                                 // (first, so that everything else is above it)
+      glass = el('div', 'mtvGlass'); glass.setAttribute('aria-hidden', 'true'); box(glass, GLASS);
+      glass.addEventListener('mousedown', ev => ev.preventDefault());           // (the same as for the buttons: a click must not take the keyboard away from the game)
+      wire(glass); root.append(glass);
+    }
     slots = SLOTS.map((p, k) => {
       const b = el('button', 'mtvSlot'), cv = el('canvas'), s = { k, b, cv, it: null, lit: false };
       b.type = 'button'; box(b, { x: p[0], y: p[1], w: SLOT.w, h: SLOT.h }); cv.width = SLOT.w * 2; cv.height = SLOT.h * 2; b.append(cv);
@@ -311,7 +359,7 @@
     lastPt = null;                                                               // (nobody watches the mouse any more: where it was is not known when the TV comes up again, until it moves)
     if (tracking) { tracking = false; doc.removeEventListener('pointermove', track, true); }
     try { root.remove(); } catch (e) { /* ignore */ }
-    root = null; cur = null; slots = []; prevB = nextB = posEl = noteEl = null; rafId = 0;
+    root = null; cur = null; slots = []; prevB = nextB = posEl = noteEl = glass = null; rafId = 0;
     note('[videos] Manny\'s TV is gone (' + why + ')');
   }
   /** main.js: the movie asked for pto-tv-up / pto-tv-stop / pto-tv-down */
@@ -327,5 +375,6 @@
   P.visible = on => { if (!vid) return; try { if (on) vid.api.resume(); else vid.api.suspend(); } catch (e) { /* ignore */ } };
   P.setMuted = on => { if (vid) { try { vid.api.volume = on ? 0 : 1; } catch (e) { /* ignore */ } } };
   P.info = () => ({ up: !!root, page, pages, playing: vid ? vid.it.file : null, parked, hot: hot.size, slots: slots.map(s => s.it ? s.it.file : null),
-    arrow: !arrowSprite ? 'none' : !cur ? 'ready' : cur.hidden ? 'hidden' : 'shown', arrowSize: arrowSprite ? { w: arrowSprite.w, h: arrowSprite.h } : null });
+    arrow: !arrowSprite ? 'none' : !cur ? 'ready' : cur.hidden ? 'hidden' : 'shown', arrowSize: arrowSprite ? { w: arrowSprite.w, h: arrowSprite.h } : null,
+    glass: glassWanted === null ? 'not asked' : glassWanted ? (glass ? 'on' : 'on (TV is down)') : 'off', graphics: gfx ? gfx.name || (gfx.gl === false ? 'no WebGL' : 'unknown') : 'not asked' });
 })(typeof globalThis !== 'undefined' ? globalThis : this);

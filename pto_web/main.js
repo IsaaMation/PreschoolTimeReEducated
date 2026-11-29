@@ -7,6 +7,7 @@
  *   ?ruffle=URL  where Ruffle (the Flash player) is, default "ruffle/ruffle.js";  ?ruffle=off  never use it (Flash movies are skipped)
  *   ?flashrenderer=canvas|webgl|wgpu-webgl|webgpu  the graphics backend Ruffle is asked to use (it chooses itself by default): for a movie that shows white
  *   ?nomannyfix  serve Manny's movies (2.0.6) as they are, without the changes of mannyfix.js;  ?flashnet  let Flash applications reach the internet
+ *   ?tvglass=on|off  Manny's Sing-Along TV: the cover in the TV's colour under its buttons (against black patches that a browser drawing in software can leave); by default on only where the browser draws in software
  *   ?debug&tracenet  the game's network calls (sockets) in the log
  *   ?debug&tracefiles  the files the game opens, the windows it makes and other details of its Windows calls in the log (a lot of lines)
  * The start card also has a Nickname field: the name the game shows instead of "Player". It is kept in this browser only (localStorage 'pto-nickname'). */
@@ -750,7 +751,7 @@
     PTOVideos.onChange(showVideoInfo);
     PTOVideos.start();
     /* ... and Manny's Sing-Along TV (see mannytv.js) shows them too: its movie (changed by mannyfix.js) tells the page when it is up */
-    if (window.PTOMannyTV) PTOMannyTV.init({ layer: flashLayer, cvs, host: () => { for (const mv of movies.values()) if (mv.el && mv.modal && !mv.hidden) return mv; return null; }, note: vnote, muted: () => muted, notice });
+    if (window.PTOMannyTV) PTOMannyTV.init({ layer: flashLayer, cvs, host: () => { for (const mv of movies.values()) if (mv.el && mv.modal && !mv.hidden) return mv; return null; }, note: vnote, muted: () => muted, notice, glass: params.get('tvglass') || '' });
   }
 
   /* the Sing-Along room's videos from this computer (the Videos button, or dropped on the page); the ones in the videos folder are there already */

@@ -126,11 +126,12 @@
   #flashLayer .vbTime { flex: none; font: 12px/1 system-ui, "Segoe UI", Roboto, sans-serif; font-variant-numeric: tabular-nums; opacity: .92; }
   /* Manny's Sing-Along TV (mannytv.js): the videos' buttons over the TV's screen, and the video in its place there.  The box is as big as the game's picture; its font size is set by the page
      (16px at the game's own size), and everything in it is placed in percent of the picture. */
-  #flashLayer .mtv { position: absolute; pointer-events: none; z-index: 1; }
+  #flashLayer .mtv { position: absolute; pointer-events: none; z-index: 1; overflow: hidden; border-radius: 6px; }       /* (the rounded clip, as round as the stage's own: a browser that draws in software then draws this box apart from the movie's picture; otherwise it leaves black patches in the picture, as big as the buttons and the video, mirrored about the picture's middle) */
+  #flashLayer .mtvGlass { position: absolute; pointer-events: auto; background: rgb(67, 77, 52); }       /* (the colour of the TV's screen, under the buttons: covers the patches that may still be left, see mannytv.js) */
   #flashLayer .mtv [hidden] { display: none !important; }
   #flashLayer .mtv.playing .mtvSlot, #flashLayer .mtv.playing .mtvPage, #flashLayer .mtv.playing .mtvPos, #flashLayer .mtv.playing .mtvNote { display: none !important; }
   #flashLayer .mtvSlot { position: absolute; display: block; padding: 0; margin: 0; border: 0; background: none; border-radius: 5%; cursor: pointer; pointer-events: auto; -webkit-tap-highlight-color: transparent; }
-  #flashLayer .mtvSlot canvas { display: block; width: 100%; height: 100%; pointer-events: none; }
+  #flashLayer .mtvSlot canvas { display: block; width: 100%; height: 100%; pointer-events: none; background: transparent; }       /* (not the page's black for canvases: that makes the browser take the picture for one that hides what is behind it, which is what leaves the patches) */
   #flashLayer .mtvSlot:focus-visible, #flashLayer .mtvPage:focus-visible { outline: 3px solid #ffd23f; outline-offset: 2px; }
   #flashLayer .mtvPage { position: absolute; display: grid; place-items: center; padding: 0; margin: 0; border: 0; border-radius: 50%; color: #eef3dd; background: rgba(255, 255, 255, .16); cursor: pointer; pointer-events: auto; }
   #flashLayer .mtvPage:hover:not(:disabled) { background: rgba(255, 255, 255, .3); }
@@ -143,7 +144,7 @@
   #flashLayer .mtvVideo { box-shadow: 0 0 0 3px rgba(0, 0, 0, .35); overflow: hidden; }       /* (overflow: the browser's compositor leaves a gap in the movie's picture, a black strip, under a video's own layer unless the player clips it) */
   /* Manny's own mouse arrow, drawn by the page over the buttons and the video (once its picture is read from the movie: the browser's arrow is hidden over them then; the box is sized by the
      page, in percent of the picture, and the canvas is moved to the mouse) */
-  #flashLayer .mtv.arrow .mtvSlot, #flashLayer .mtv.arrow .mtvPage, #flashLayer .mtv.arrow .mtvVideo, #flashLayer .mtv.arrow .mtvVideo * { cursor: none; }
+  #flashLayer .mtv.arrow .mtvSlot, #flashLayer .mtv.arrow .mtvPage, #flashLayer .mtv.arrow .mtvGlass, #flashLayer .mtv.arrow .mtvVideo, #flashLayer .mtv.arrow .mtvVideo * { cursor: none; }
   #flashLayer .mtvCursor { position: absolute; left: 0; top: 0; z-index: 8; pointer-events: none; background: none; will-change: transform; }       /* (the page's rule for canvases is not for this one) */
   #flashLayer .mtvCursor[hidden] { display: none; }
   #notice { position: absolute; left: 10px; right: 10px; bottom: 10px; z-index: 3; width: fit-content; max-width: calc(100% - 20px); padding: 7px 12px; border-radius: 8px; background: rgba(11, 23, 48, .92); border: 1px solid var(--edge); font-size: .85rem; color: var(--fg); pointer-events: none; }
