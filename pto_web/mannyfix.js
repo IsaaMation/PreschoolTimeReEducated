@@ -9,6 +9,10 @@
  *     3. These views load their artwork as a small embedded movie and build their scene one frame later; Ruffle does not have the artwork's symbols
  *        ready by then (it depends on how busy the computer is), the scene finds its buttons missing (TypeError #1009) and never appears.  Their start()
  *        now catches that and runs again one frame later (what init() already did once), until it works.  Where Ruffle is ready in time nothing changes.
+ *   views/ToyBox.swf (the Toy Box), besides 3
+ *     5. The eight games are old web games with a stage of 530 x 345.  The Toy Box stretches each one to fill Manny's 800 x 600 picture with a different factor in
+ *        each direction (1.55 sideways, 1.8 up and down), which squashes every picture: circles are ovals.  Now both factors are 800 / 530, so a game is on show in its
+ *        own proportions in the middle of the picture, with the white that the Toy Box paints behind a game above and below it.
  *   views/SingalongVideos.swf (Manny's Sing-Along TV), besides 3
  *     4. The TV's eight song buttons played Disney's streams (rtmp://, a server that is gone); the page puts the person's own videos on the TV instead
  *        (mannytv.js).  So that it can, the movie tells the page three things, as requests for made-up addresses that the page answers itself (like any file the
@@ -42,7 +46,7 @@
   {
     name: "Manny/views/ToyBox.swf", match: new RegExp("(^|\\/)manny\\/views\\/toybox\\.swf$", 'i'),
     version: 9, bodyLength: 598344, bodyCrc32: 0xf94b05fb,
-    splices: [[590483,"881b0000","a61b0000"],[590525,"b5","b6"],[593753,"","057472616365"],[593901,"96","97"],[594382,"","0701b501"],[595227,"02010b0c13d0305e0a5d0b4a0b00680a5d58600a4f580147","10010b0c22d0305e0a5d0b4a0b00680a5d58600a4f58014729d0306056d02401d0660f4f5703470102121300"]]
+    splices: [[590483,"881b0000","d41b0000"],[590525,"b5","b7"],[593753,"","0574726163650179"],[593901,"96","98"],[594382,"","0701b5010701b601"],[595227,"02010b0c13d0305e0a5d0b4a0b00680a5d58600a4f580147","10010b0c22d0305e0a5d0b4a0b00680a5d58600a4f58014729d0306056d02401d0660f4f5703470102121300"],[596344,"04030a0b75d0305e25606c4659004675006825606c465900204f6d0160302c0c4659012c334f7601605a240c615b5d77d166784a77018077d65e345d354a350068346034d24f790160342f01617a60342f02617b603424fb616f","1a030a0b9c01d0305e25606c4659004675006825606c465900204f6d0160302c0c4659012c334f7601605a240c615b5d77d166784a77018077d65e345d354a350068346034d24f790160342f01617a60342f02617b603424fb616f603425f67525904ea3617a603425f67525904ea3617b60342500616f6034258c03250aa3619701"]]
   },
   {
     name: "Manny/views/Lullabys.swf", match: new RegExp("(^|\\/)manny\\/views\\/lullabys\\.swf$", 'i'),

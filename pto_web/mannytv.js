@@ -9,8 +9,10 @@
  *  - a click plays the video in the page's own player (videos.js: open) on the TV's screen, where the movie put its own video; the X button of the TV, Esc, the end of the video and
  *    leaving the TV stop it, and the buttons are there again;
  *  - Manny draws its mouse arrow inside the movie, under everything on the page: over a button or the video it would be hidden, or stick out beside it like a ghost.  So while the
- *    mouse is over one of this module's things the movie's mouse is parked far outside its stage (a pointer move that Ruffle gets from here), and the browser's own arrow (a hand over
- *    the buttons) shows; when the mouse leaves, the movie's mouse is put where the real one is.
+ *    mouse is over one of this module's things the movie's mouse is parked far outside its stage (a pointer move that Ruffle gets from here), and the page draws Manny's arrow itself
+ *    over the buttons and the video: the same picture (the 72 x 66 bitmap that the movie embeds as its "CURSOR", read from the movie's own file when it comes by: readArrow), with its
+ *    corner at the mouse, which is where the movie puts it.  The browser's own arrow is hidden there.  When the mouse leaves, the movie's mouse is put where the real one is, and the
+ *    page's arrow goes a moment later, so that there is never a gap.  (If the picture cannot be read, the browser's own arrow shows, a hand over the buttons.)
  * Nothing here happens in a game without Manny, or with ?nomannyfix: the TV's movie is the one thing that asks for the addresses. */
 (function (G) {
   'use strict';
@@ -33,6 +35,7 @@
   let page = 0, pages = 1, vid = null, queued = 0, noSoundTimer = 0;
   const hot = new Set();                               // the things of this module that the mouse is over
   let parked = false, lastPt = null;                   // parked: the movie's mouse is outside its stage; lastPt: where the real mouse was last seen on one of our things
+  let arrowSprite = null, cur = null, leaveTimer = 0, hideTimer = 0;      // Manny's arrow: its picture { w, h, canvas }; the canvas that shows it over our things; the timers of the way out
   const note = s => { try { cfg.note(s); } catch (e) { /* ignore */ } };
   const el = (tag, cls) => { const e = doc.createElement(tag); if (cls) e.className = cls; return e; };
   const box = (e, r) => { const s = e.style; s.left = (r.x / STAGE.w * 100) + '%'; s.top = (r.y / STAGE.h * 100) + '%'; s.width = (r.w / STAGE.w * 100) + '%'; s.height = (r.h / STAGE.h * 100) + '%'; };
@@ -67,11 +70,133 @@
   }
   /** a thing the mouse is over is "hot": the movie's mouse stays parked while any is */
   function wire(e) {
-    e.addEventListener('pointerenter', ev => { if (ev.pointerType === 'touch') return; lastPt = { x: ev.clientX, y: ev.clientY }; hot.add(e); park(); });
+    e.addEventListener('pointerenter', ev => { if (ev.pointerType === 'touch') return; lastPt = { x: ev.clientX, y: ev.clientY }; hot.add(e); entering(); });
     e.addEventListener('pointermove', ev => { if (ev.pointerType !== 'touch') lastPt = { x: ev.clientX, y: ev.clientY }; });
-    e.addEventListener('pointerleave', ev => { lastPt = { x: ev.clientX, y: ev.clientY }; hot.delete(e); if (!hot.size) unpark(); });
+    e.addEventListener('pointerleave', ev => { lastPt = { x: ev.clientX, y: ev.clientY }; hot.delete(e); if (!hot.size) leaving(); });
   }
-  const forget = e => { hot.delete(e); if (!hot.size) unpark(); };          // (a thing that is taken away under the mouse sends no pointerleave)
+  const forget = e => { hot.delete(e); if (!hot.size) leaving(); };          // (a thing that is taken away under the mouse sends no pointerleave)
+  /** the mouse is on one of our things: the movie's mouse goes out of sight, Manny's arrow is drawn by the page */
+  function entering() {
+    clearTimeout(leaveTimer); clearTimeout(hideTimer); leaveTimer = hideTimer = 0;
+    park();
+    if (lastPt) arrowAt(lastPt.x, lastPt.y);
+  }
+  /** the mouse is on none of our things any more (it may be on the next one in a moment: this waits a little): the movie's mouse comes back to the real one, and once the movie has drawn
+   * its arrow there (a frame or two) the page's goes */
+  function leaving() {
+    clearTimeout(leaveTimer);
+    leaveTimer = setTimeout(() => {
+      leaveTimer = 0; if (hot.size) return;
+      unpark();
+      clearTimeout(hideTimer); hideTimer = setTimeout(() => { hideTimer = 0; if (!hot.size) arrowOff(); }, ARROW_LINGER_MS);
+    }, 30);
+  }
+
+  /* ------------------------------------------------------------------------------------------ Manny's arrow */
+  const ARROW_LINGER_MS = 90;                          // how long the page's arrow stays after the movie's is back
+  const latin1 = (b, from, to) => { let t = ''; for (let i = from; i < to; i++) t += String.fromCharCode(b[i]); return t; };
+  async function inflate(u8) {
+    const ds = new G.DecompressionStream('deflate');                               // (a zlib stream)
+    return new Uint8Array(await new G.Response(new G.Blob([u8]).stream().pipeThrough(ds)).arrayBuffer());
+  }
+  /** Manny's mouse arrow, from a movie of Manny's (SingalongVideos.swf, as the game has it or as the page serves it): the bitmap that the movie's symbol table names ...CURSOR (a
+   * DefineBitsLossless2 of 32-bit pixels, blue ... alpha premultiplied) -> { w, h, data (RGBA, top row first) }, or null when the movie has no such picture.  The movie puts the picture's
+   * corner at the mouse: the corner is the arrow's tip. */
+  P.readArrow = async u8 => {
+    try {
+      u8 = u8 instanceof Uint8Array ? u8 : new Uint8Array(u8);
+      const sig = latin1(u8, 0, 3);
+      if (sig !== 'FWS' && sig !== 'CWS') return null;
+      if (sig === 'CWS' && typeof G.DecompressionStream !== 'function') return null;
+      const body = sig === 'FWS' ? u8.subarray(8) : await inflate(u8.subarray(8));
+      let i = Math.ceil((5 + 4 * (body[0] >> 3)) / 8) + 4, id = -1;                  // (after the frame size, the frame rate and the frame count)
+      const bitmaps = new Map();
+      while (i + 2 <= body.length) {
+        const h = body[i] | (body[i + 1] << 8), code = h >> 6; let len = h & 63; i += 2;
+        if (len === 63) { len = (body[i] | (body[i + 1] << 8) | (body[i + 2] << 16) | (body[i + 3] << 24)) >>> 0; i += 4; }
+        if (code === 0 || i + len > body.length) break;
+        if (code === 76) {                                                          // SymbolClass: a count, then (character id, name) for each
+          let n = body[i] | (body[i + 1] << 8), j = i + 2;
+          for (; n > 0 && j + 2 < i + len; n--) {
+            const tid = body[j] | (body[j + 1] << 8); j += 2; let e = j; while (e < i + len && body[e]) e++;
+            if (id < 0 && /(^|[._])CURSOR$/.test(latin1(body, j, e))) id = tid;
+            j = e + 1;
+          }
+        } else if (code === 36 && len >= 7) bitmaps.set(body[i] | (body[i + 1] << 8), [i, i + len]);      // DefineBitsLossless2: id, format, width, height, then the pixels (zlib)
+        i += len;
+      }
+      const tag = bitmaps.get(id);
+      if (id < 0 || !tag) return null;
+      const at = tag[0], fmt = body[at + 2], w = body[at + 3] | (body[at + 4] << 8), h = body[at + 5] | (body[at + 6] << 8);
+      if (fmt !== 5 || !w || !h || w > 512 || h > 512) return null;
+      const raw = await inflate(body.subarray(at + 7, tag[1]));
+      if (raw.length < w * h * 4) return null;
+      const data = new Uint8ClampedArray(w * h * 4);
+      for (let k = 0; k < w * h; k++) {                                              // ARGB, colours multiplied by the alpha -> RGBA, as a canvas wants it
+        const a = raw[k * 4], o = k * 4;
+        if (a) { data[o] = Math.min(255, Math.round(raw[o + 1] * 255 / a)); data[o + 1] = Math.min(255, Math.round(raw[o + 2] * 255 / a)); data[o + 2] = Math.min(255, Math.round(raw[o + 3] * 255 / a)); data[o + 3] = a; }
+      }
+      return { w, h, data };
+    } catch (e) { return null; }
+  };
+  /** the arrow's picture is known ({ w, h, data (RGBA) }): from now on the buttons and the video show it (and the browser's own arrow is hidden there) */
+  P.setArrow = t => {
+    if (!t || !t.w || !t.h || !doc) return false;
+    const c = doc.createElement('canvas'); c.width = t.w; c.height = t.h;
+    c.getContext('2d').putImageData(new G.ImageData(t.data, t.w, t.h), 0, 0);
+    arrowSprite = { w: t.w, h: t.h, canvas: c };
+    note('[videos] Manny\'s mouse arrow (' + t.w + 'x' + t.h + ') is ready to be drawn over the TV');
+    addArrow();
+    return true;
+  };
+  /** a movie of Manny's came by (its bytes): its arrow is read, once */
+  let arrowFrom = null;
+  P.movie = bytes => {
+    if (arrowSprite || arrowFrom || !bytes) return;
+    arrowFrom = P.readArrow(bytes).then(t => {
+      if (t) P.setArrow(t); else { arrowFrom = null; note('[videos] Manny\'s mouse arrow could not be read from the TV\'s movie: over the buttons and the video the browser\'s own arrow shows'); }
+    }, () => { arrowFrom = null; });
+  };
+  function addArrow() {
+    if (!root || !arrowSprite || cur) return;
+    cur = el('canvas', 'mtvCursor'); cur.width = arrowSprite.w; cur.height = arrowSprite.h; cur.getContext('2d').drawImage(arrowSprite.canvas, 0, 0);
+    cur.style.width = (arrowSprite.w / STAGE.w * 100) + '%'; cur.style.height = (arrowSprite.h / STAGE.h * 100) + '%';
+    cur.hidden = true; root.append(cur); root.classList.add('arrow');             // (from now on the browser's own arrow is hidden over our things)
+    if (hot.size && lastPt) arrowAt(lastPt.x, lastPt.y);
+  }
+  /** draw the arrow with its corner at the mouse (client pixels); from then on it follows the mouse (track) until arrowOff */
+  let arrowOn = false;
+  function arrowAt(x, y) {
+    if (!cur || !root) return;
+    const r = root.getBoundingClientRect();
+    cur.style.transform = 'translate(' + (x - r.left) + 'px,' + (y - r.top) + 'px)';
+    cur.hidden = false; arrowOn = true;
+  }
+  function arrowOff() { arrowOn = false; if (cur) cur.hidden = true; }
+
+  /** Every move of the mouse on the page while the TV is up, seen before anything else sees it: (1) where the mouse is, for the places that need to know when the mouse does not move (the
+   * movie's mouse is put back where it is; the page changes under it: settle); (2) the page's arrow follows it; (3) what is "under the mouse" is made right when
+   * it is not: a thing that is still taken for it when it is not (it was taken away, or the mouse left the window, and nobody said so) is let go, and one that the mouse is over without
+   * anyone having noticed is taken.  The enter and leave events come first, so normally there is nothing to do. */
+  const OURS = '.mtvSlot, .mtvPage, .mtvVideo';
+  let tracking = false;
+  function track(ev) {
+    if (!ev.isTrusted || ev.pointerType === 'touch') return;                    // (not the pointer moves that moveFlash makes up for the movie: they come by here too)
+    lastPt = { x: ev.clientX, y: ev.clientY };
+    const t = ev.target && ev.target.closest ? ev.target.closest(OURS) : null;
+    if (t) { if (!hot.has(t) || hot.size > 1) { hot.clear(); hot.add(t); entering(); } }     // (over a thing of ours that nobody noticed: the browser's arrow is hidden there, so the page's must be)
+    else if (hot.size) { hot.clear(); leaving(); }
+    if (arrowOn) arrowAt(ev.clientX, ev.clientY);
+  }
+  /** the page changed under a mouse that did not move (a video starts or ends, the buttons come back): the browser says what is under the mouse only when the mouse moves, so look */
+  function settle() {
+    if (!root || !lastPt) return;
+    let t = null;
+    try { const e = doc.elementFromPoint(lastPt.x, lastPt.y); t = e && e.closest ? e.closest(OURS) : null; } catch (e) { /* ignore */ }
+    if (t && !root.contains(t)) t = null;
+    if (t) { if (!hot.has(t) || hot.size > 1) { hot.clear(); hot.add(t); } entering(); }
+    else if (hot.size) { hot.clear(); leaving(); }
+  }
 
   /* ------------------------------------------------------------------------------------------ the buttons */
   function layout() {
@@ -81,6 +206,7 @@
     const s = root.style;
     s.left = (c.left - l.left) + 'px'; s.top = (c.top - l.top) + 'px'; s.width = c.width + 'px'; s.height = c.height + 'px';
     s.fontSize = (c.width / STAGE.w * 16) + 'px';
+    if (arrowOn && lastPt) arrowAt(lastPt.x, lastPt.y);                          // (the picture moved or changed its size under a mouse that did not: the arrow is put at the mouse again)
   }
   P.relayout = () => layout();
 
@@ -109,7 +235,8 @@
     noteEl = el('div', 'mtvNote'); box(noteEl, { x: 120, y: 118, w: 458, h: 346 });
     noteEl.innerHTML = '<p><b>No videos yet</b></p><p>Put video files (.mp4 or .webm) into the <i>videos</i> folder next to this page, or press <i>Videos…</i> under the game.</p>';
     root.append(noteEl);
-    cfg.layer.appendChild(root); layout();
+    cfg.layer.appendChild(root); layout(); addArrow();
+    if (!tracking) { tracking = true; doc.addEventListener('pointermove', track, true); }
   }
 
   let rafId = 0;
@@ -150,7 +277,8 @@
     o.el.classList.add('mtvVideo'); box(o.el, VIDEO); wire(o.el);
     root.append(o.el); root.classList.add('playing');
     note('[videos] Manny\'s TV plays "' + it.file + '"');
-    for (const s of slots) if (hot.has(s.b)) forget(s.b);       // (the buttons are hidden now: the mouse is over the video, if over anything)
+    for (const s of slots) if (hot.has(s.b)) hot.delete(s.b);   // (the buttons are hidden now)
+    settle();                                                    // (and the mouse is over the video, if over anything: the browser says so only when the mouse moves)
   }
   function closeVideo(why, again) {
     const v = vid; if (!v) return false;
@@ -159,7 +287,7 @@
     try { v.el.remove(); } catch (e) { /* ignore */ }
     forget(v.el);
     note('[videos] Manny\'s TV: "' + v.it.file + '" stopped (' + why + ')');
-    if (!again && root) { root.classList.remove('playing'); render(); }
+    if (!again && root) { root.classList.remove('playing'); render(); settle(); }
     return true;
   }
 
@@ -168,7 +296,7 @@
     const h = cfg.host();
     if (!h) { note('[videos] Manny\'s TV says it is up, but no Manny movie is on show: ignored'); return; }
     if (root) down('the TV came up again');
-    page = 0; build(); render();
+    page = 0; build(); render(); settle();
     const n = V.items().length;
     note('[videos] Manny\'s TV is up: ' + n + ' video(s) on ' + pages + ' page(s)');
     if (!n) { clearTimeout(noSoundTimer); noSoundTimer = setTimeout(() => { if (root) V.noVideos().catch(() => { }); }, 1000); }      // (the TV has to fade in first)
@@ -178,9 +306,12 @@
     if (!root) return;
     closeVideo(why, true);
     for (const e of Array.from(hot)) hot.delete(e);
-    unpark();
+    clearTimeout(leaveTimer); clearTimeout(hideTimer); leaveTimer = hideTimer = 0;
+    arrowOff(); unpark();
+    lastPt = null;                                                               // (nobody watches the mouse any more: where it was is not known when the TV comes up again, until it moves)
+    if (tracking) { tracking = false; doc.removeEventListener('pointermove', track, true); }
     try { root.remove(); } catch (e) { /* ignore */ }
-    root = null; slots = []; prevB = nextB = posEl = noteEl = null; rafId = 0;
+    root = null; cur = null; slots = []; prevB = nextB = posEl = noteEl = null; rafId = 0;
     note('[videos] Manny\'s TV is gone (' + why + ')');
   }
   /** main.js: the movie asked for pto-tv-up / pto-tv-stop / pto-tv-down */
@@ -195,5 +326,6 @@
   P.escape = () => closeVideo('Esc', false);
   P.visible = on => { if (!vid) return; try { if (on) vid.api.resume(); else vid.api.suspend(); } catch (e) { /* ignore */ } };
   P.setMuted = on => { if (vid) { try { vid.api.volume = on ? 0 : 1; } catch (e) { /* ignore */ } } };
-  P.info = () => ({ up: !!root, page, pages, playing: vid ? vid.it.file : null, parked, hot: hot.size, slots: slots.map(s => s.it ? s.it.file : null) });
+  P.info = () => ({ up: !!root, page, pages, playing: vid ? vid.it.file : null, parked, hot: hot.size, slots: slots.map(s => s.it ? s.it.file : null),
+    arrow: !arrowSprite ? 'none' : !cur ? 'ready' : cur.hidden ? 'hidden' : 'shown', arrowSize: arrowSprite ? { w: arrowSprite.w, h: arrowSprite.h } : null });
 })(typeof globalThis !== 'undefined' ? globalThis : this);

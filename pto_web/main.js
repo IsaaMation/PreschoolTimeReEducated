@@ -513,6 +513,7 @@
       let bytes = d.bytes, how = '';
       const fixed = await mannyFixed(r.path, bytes);
       if (fixed) { if (fixed.bytes) bytes = fixed.bytes; how = '; ' + fixed.note; }
+      if (window.PTOMannyTV && /(^|\/)singalongvideos\.swf$/i.test(r.path)) { try { PTOMannyTV.movie(bytes); } catch (e) { /* the TV then has the browser's own arrow */ } }       // (Manny's own mouse arrow is in this movie; mannytv.js draws it over the TV's buttons and video)
       fnote('file "' + r.path + '": served from the game\'s data as ' + d.key + ', ' + bytes.byteLength + ' bytes (' + ms + ' ms' + how + ')');
       r.resolve(withUrl(new Response(bytes, { status: 200, headers: { 'Content-Type': mimeOf(r.path), 'Content-Length': String(bytes.byteLength) } }), r.url));
     } catch (e) {
